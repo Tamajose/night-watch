@@ -457,6 +457,12 @@ def extract_op(text, ctx):
     if m:
         ok, v = _value(m.group(1), ctx)
         return "eq", v, None, text[:m.start()] + " " + text[m.end():]
+    m = re.search(r"\b(?:by|via|using|through|with|sells?|selling|called|named|to|at)?\s*(qstr\d+x)", text)
+    if m:
+        ok, v = _value(m.group(1), ctx)
+        word = re.match(r"\s*(by|via|using|through|with|sells?|selling|called|named|to|at)\b", m.group(0))
+        keep = (" " + word.group(1) + " ") if word else " "
+        return "eq", v, None, text[:m.start()] + keep + text[m.end():]
     return None, None, None, text
 
 
@@ -558,6 +564,10 @@ def _agg(desc):
         return "since"
     if re.search(r"\b(?:memo|note|method|way)\b", desc) and \
             re.search(r"\b(?:latest|last|most\s+recent|previous|prior|earlier|preceding)\b", desc):
+        return "last"
+    if re.search(r"password", desc) and re.search(r"\b(?:by|via|using|through|with|method|how)\b", desc) and \
+            re.search(r"\b(?:latest|last|most\s+recent|previous|prior|earlier)\b", desc) and \
+            not re.search(r"minutes?|\bnumber\b|how\s+many", desc):
         return "last"
     if re.search(r"\bnew\s+device\b|\bdevice\s+(?:they|the\s+customer|it)\s+(?:moved|switched|changed)\s+to\b", desc) and \
             re.search(r"\b(?:latest|last|most\s+recent|previous|prior|earlier)\b", desc) and \
