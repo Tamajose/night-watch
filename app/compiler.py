@@ -248,6 +248,15 @@ def _prepare(s, ctx):
     s = re.sub(r"\b(?:is\s+)?(?:any\s+)?one\s+of(?:\s+(?:these|the\s+following|the\s+values))?\s*:?\s*(" + VALSEQ + r")",
                vrepl("isin"), s)
 
+    s = re.sub(r",?\s*\b((?:this|the\s+current)\s+one\s+(?:included|too|counted|counts)|"
+               r"includ(?:ing|es)\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)|"
+               r"count(?:ing|s)?\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)|"
+               r"(?:as\s+well\s+as|plus|along\s+with|together\s+with)\s+(?:this|the\s+current)\s+one|"
+               r"not\s+counting\s+(?:this|the\s+current)\s+one|excluding\s+(?:this|the\s+current)\s+one)\s*,?",
+               lambda m: " " + m.group(1) + " ", s)
+    s = re.sub(r"\b(or|and)\s+(?=(?:made|sent|logged|cashed|paid|transferred|did|used|received)\b)",
+               lambda m: "_" + m.group(1) + "_ ", s)
+
     def krepl(m):
         ctx.klists.append(m.group(0))
         return f" klst{len(ctx.klists) - 1}x "
@@ -438,6 +447,10 @@ def extract_op(text, ctx):
             if m.re.groups >= 3 and m.group(3):
                 unit = m.group(3)
             return op, _numv(m, ctx), None, text[:m.start()] + " " + unit + " " + text[m.end():]
+    m = re.search(r"\b(?:made|done|happened|located|based|sent|carried\s+out)\s+(?:in|from|at)\s+(qstr\d+x)", text)
+    if m:
+        ok, v = _value(m.group(1), ctx)
+        return "eq", v, None, text[:m.start()] + " made in " + text[m.end():]
     m = re.search(r"\b(?:is\s+equal\s+to|equals?|is\s+exactly|equal\s+to|is|are|was|were|be|of)\s+"
                   r"(the\s+number\s+-?\d+|the\s+string\s+qstr\d+x|qstr\d+x|true|false|null|-?\d+(?!\s*-\s*\d)(?!\+)"
                   r"(?!\s+(?:minutes|days|hours)\s+(?:before|ago)))\b", text)
@@ -716,14 +729,16 @@ def identify(desc, op, value, raw_word, pre_filter, ctx, full):
             tv = _map_enum(m.group(1), TYPE_WORDS)
             if tv:
                 return "event.type", "eq", tv
-        if re.search(r"never\s+(?:\w+\s+){0,2}paid|new\s+payee|first\s+time|never\s+sent|never\s+transferred", desc):
-            return "counterparty.is_new", "eq", True
+        if re.search(r"never\s+(?:\w+\s+){0,2}paid|new\s+payee|first\s+time|never\s+sent|never\s+transferred|"
+                     r"payee\s+(?:is|was)\s+(?:a\s+)?new|payee\s+is\s+(?:a\s+)?(?:brand\s+)?new|is\s+new\b", desc):
+            neg = re.search(r"\bnot\b|isn't|wasn't", desc)
+            return "counterparty.is_new", "eq", not neg
         if re.search(r"(?:already|previously)\s+paid|paid\s+(?:\w+\s+){0,3}before|known\s+payee", desc):
             return "counterparty.is_new", "eq", False
         if re.search(r"confirmed|fraudster", desc):
             return "counterparty.confirmed_fraud", "eq", True
         if re.search(r"\bhome\b|usual\s+(?:city|district|place)", desc):
-            neg = re.search(r"away|outside|not\s+(?:in|from|at)|other\s+than|elsewhere", desc)
+            neg = re.search(r"away|outside|\bnot\b|isn't|wasn't|other\s+than|elsewhere", desc)
             return "txn.geo_is_home", "eq", not neg
         for rx, val in RAIL_WORDS:
             if re.search(r"\b" + rx + r"\b", desc):
