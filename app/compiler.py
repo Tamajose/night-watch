@@ -111,6 +111,18 @@ ONCE_RE = re.compile(
 
 CUT = " § "
 
+FRAME_RE = re.compile(
+    r"\b(?:the\s+)?(?:answer|right\s+call|correct\s+call|outcome|decision|verdict|action|response|rule|instruction)\s+"
+    r"(?:here\s+)?(?:is\s+(?:simple|this|as\s+follows|clear)\b|(?:is|should\s+be|must\s+be|will\s+be)(?:\s+to\b)?|to\s+take\b)"
+    r"|\b(?:your|our)\s+(?=§)"
+    r"|\b(?:we|i|the\s+desk)\s+(?:want|need|expect|ask)s?\s+(?:you\s+)?(?:to\b)?"
+    r"|\b(?:you\s+)?(?:should|must)\s+(?=§)"
+    r"|\bmake\s+sure\s+(?:that\s+)?(?:you\b)?|\bbe\s+sure\s+to\b"
+    r"|\b(?:if|when|whenever)\s+(?:they\s+do|so|that\s+happens|that\s+is\s+(?:the\s+case|so)|you\s+see\s+(?:it|this|that)|both\s+do)\b"
+    r"|\bdo\s+(?:that|this|so)\b|\btreat\s+(?:it|this|that)\b|\b(?:this|that|the)\s+(?:rule\s+)?applies\b"
+    r"|\bwatch\s+(?:out\s+)?for\s+this\b|\bhere\s+is\s+(?:one|a\s+rule)\b(?:\s+for\s+[a-z ]{0,30}?(?:patterns?|cases?))?"
+    r"|\bwith\s+the\s+account\s+left\s+(?:alone|open|as\s+it\s+is)\b")
+
 
 def _norm_text(text):
     t = text.replace("’", "'").replace("‘", "'").replace("“", '"')
@@ -170,14 +182,15 @@ def read_outcome(t):
             t = t[:m.start()] + CUT + t[m.end():]
 
     t = ONCE_RE.sub(CUT, t)
+    t = FRAME_RE.sub(CUT, t)
     return decision, reason, freeze, stop, t
 
 
 LEAD_RE = re.compile(
-    r"^(?:[\s,;.:\-]|\band\b|\bthen\b|\bso\b|\balso\b)*"
+    r"^(?:[\s,;.:?!\-]|\band\b|\bthen\b|\bso\b|\balso\b|\bsuppose\b|\bsupposing\b|\bassume\b)*"
     r"(?:(?:if|when|whenever|where|in\s+case|provided\s+that|as\s+long\s+as|only\s+if|for\s+any\s+event\s+where"
     r"|for\s+events?\s+where|in\s+the\s+case\s+that|should)\b\s*)?")
-TRAIL_RE = re.compile(r"(?:[\s,;.:\-]|\bthen\b|\band\b|\bso\b|\bit\b)*$")
+TRAIL_RE = re.compile(r"(?:[\s,;.:?!\-]|\bthen\b|\band\b|\bso\b|\bit\b)*$")
 
 
 def condition_text(t):
@@ -261,7 +274,7 @@ def _prepare(s, ctx):
         ctx.klists.append(m.group(0))
         return f" klst{len(ctx.klists) - 1}x "
     s = KIND_LIST.sub(krepl, s)
-    s = re.sub(r"\.(?=\s|$)", " ; ", s)
+    s = re.sub(r"[.?!](?=\s|$)", " ; ", s)
     return s
 
 
@@ -342,12 +355,39 @@ def parse_cond(toks, ctx):
             items, _ = _split(body)
             kind = "any" if INTRO_ANY.search(intro) else "all"
             neg = re.search(r"\bnot\s+the\s+case\b|\bnone\s+of\b", intro)
-            node = {kind: [parse_item(it, ctx) for it in items]}
+            node = {kind: _children(items, ctx)}
             return {"not": node} if neg else node
+        # otherwise the colon only introduces a sentence
+        parts = [x for x in (_strip(toks[:k]), _strip(toks[k + 1:])) if x and not _is_filler(x)]
+        if not parts:
+            return {"all": []}
+        if len(parts) == 1:
+            return parse_cond(parts[0], ctx)
+        return {"all": [parse_cond(x, ctx) for x in parts]}
     items, kind = _split(toks)
+    items = [x for x in items if not _is_filler(x)]
+    if not items:
+        return {"all": []}
     if len(items) == 1:
         return parse_item(items[0], ctx)
     return {kind: [parse_item(it, ctx) for it in items]}
+
+
+FILLER_WORDS = set((
+    "a an the this that these those it its is are be to of for on in if when whenever then so and or also "
+    "answer call outcome decision rule right correct simple suppose should must you we they do does here "
+    "one two three four condition conditions thing things both all any hold holds true met following "
+    "come comes together apply applies case watch see make sure your our there check checks look looks "
+    "happens happen at once as follows is: mule fraud pattern patterns payment transaction event"
+).split())
+
+
+def _is_filler(toks):
+    return all(t in FILLER_WORDS or t in (",", ";", ":") for t in toks)
+
+
+def _children(items, ctx):
+    return [parse_item(it, ctx) for it in items if not _is_filler(it)]
 
 
 def parse_item(toks, ctx):
@@ -365,7 +405,7 @@ def parse_item(toks, ctx):
         if len(items) == 1:
             return parse_item(items[0], ctx)
         return {"any": [parse_item(it, ctx) for it in items]}
-    if ":" in toks or (len(toks) > 1 and toks[0] in ("all", "any") and toks[1] == "of"):
+    if ":" in toks:
         return parse_cond(toks, ctx)
     return parse_leaf(" ".join(toks).replace(" ,", ","), ctx)
 
@@ -794,8 +834,10 @@ def identify(desc, op, value, raw_word, pre_filter, ctx, full):
 
 def compile_text(text):
     quotes = []
-    t = _protect_quotes(_norm_text(text), quotes).lower()
+    t = _norm_text(_protect_quotes(text.replace("\u201c", '"').replace("\u201d", '"'), quotes)).lower()
     t = re.sub(r"\s+", " ", t)
+    t = re.sub(r"\bfor\s+(?:a|an|any)\s+(transfer|mfs cash-?out|cash-?out|card payment|bill payment)\s+(?:where|when|in which|if)\b",
+               r"if it's a \1, and", t)
     decision, reason, freeze, stop, rest = read_outcome(t)
     cond_text = condition_text(rest)
     ctx = Ctx(quotes)
