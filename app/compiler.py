@@ -261,11 +261,22 @@ def _prepare(s, ctx):
     s = re.sub(r"\b(?:is\s+)?(?:any\s+)?one\s+of(?:\s+(?:these|the\s+following|the\s+values))?\s*:?\s*(" + VALSEQ + r")",
                vrepl("isin"), s)
 
-    s = re.sub(r",?\s*\b((?:this|the\s+current)\s+one\s+(?:included|too|counted|counts)|"
+    s = re.sub(r"\b((?:in|during|over|within)\s+(?:the\s+)?(?:last\s+|past\s+|previous\s+|preceding\s+|prior\s+)?"
+               r"\d+\s+minutes?\s+(?:before|preceding|prior\s+to|leading\s+up\s+to|up\s+to|after)\s+"
+               r"(?:this|the\s+current)\s+(?:event|one|payment|transfer|transaction|card\s+payment|cash-?out))\s*,", r"\1 ", s)
+
+    s = re.sub(r",?\s*(?:\bnot\s+(?:counting|including)\s+(?:this|the\s+current)\s+"
+               r"(?:one|event|payment|transfer|transaction)"
+               r"|\bexcluding\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)"
+               r"|\b(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)\s+"
+               r"(?:excluded|does\s+not\s+count|is\s+not\s+counted|not\s+counted|is\s+not\s+included|not\s+included)"
+               r"|\bwithout\s+(?:this|the\s+current)\s+(?:one|event))\s*,?", " ", s)
+
+    s = re.sub(r",?\s*\b((?:this|the\s+current)\s+one\s+"
+               r"(?:(?:included|counted|counts)(?:\s+(?:too|as\s+well))?|too|as\s+well)|"
                r"includ(?:ing|es)\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)|"
                r"count(?:ing|s)?\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)|"
-               r"(?:as\s+well\s+as|plus|along\s+with|together\s+with)\s+(?:this|the\s+current)\s+one|"
-               r"not\s+counting\s+(?:this|the\s+current)\s+one|excluding\s+(?:this|the\s+current)\s+one)\s*,?",
+               r"(?:as\s+well\s+as|plus|along\s+with|together\s+with)\s+(?:this|the\s+current)\s+one)\s*,?",
                lambda m: " " + m.group(1) + " ", s)
     s = re.sub(r"\b(or|and)\s+(?=(?:made|sent|logged|cashed|paid|transferred|did|used|received)\b)",
                lambda m: "_" + m.group(1) + "_ ", s)
@@ -472,6 +483,10 @@ def extract_op(text, ctx):
                   r"(" + VAL + r")", text)
     if m:
         return "neq", None, m.group(1), text[:m.start()] + " " + text[m.end():]
+    m = re.search(r"\b(\d+)\s*(?:percent|per\s+cent|%)\b[^,;]*?\s+(ormore|orless)\b", text)
+    if m:
+        op = "gte" if m.group(2) == "ormore" else "lte"
+        return op, int(m.group(1)), None, text[:m.start(2)] + " " + text[m.end(2):]
     pats = [
         ("gte", r"\b(?:is\s+|are\s+|was\s+)?at\s+least\s+(?:" + NUMV + r")"),
         ("lte", r"\b(?:is\s+|are\s+|was\s+)?(?:no\s+more\s+than|not\s+more\s+than|at\s+most)\s+(?:" + NUMV + r")"),
@@ -490,13 +505,13 @@ def extract_op(text, ctx):
     m = re.search(r"\b(?:made|done|happened|located|based|sent|carried\s+out)\s+(?:in|from|at)\s+(qstr\d+x)", text)
     if m:
         ok, v = _value(m.group(1), ctx)
-        return "eq", v, None, text[:m.start()] + " made in " + text[m.end():]
+        return "eq", v, None, text[:m.start()] + " " + m.group(0) + " " + text[m.end():]
     m = re.search(r"\b(?:is\s+equal\s+to|equals?|is\s+exactly|equal\s+to|is|are|was|were|be|of)\s+"
                   r"(the\s+number\s+-?\d+|the\s+string\s+qstr\d+x|qstr\d+x|true|false|null|-?\d+(?!\s*-\s*\d)(?!\+)"
                   r"(?!\s+(?:minutes|days|hours)\s+(?:before|ago)))\b", text)
     if m:
         ok, v = _value(m.group(1), ctx)
-        return "eq", v, None, text[:m.start()] + " " + text[m.end():]
+        return "eq", v, None, text[:m.start()] + " is " + text[m.end():]
     m = re.search(r"\b(?:by|via|using|through|with|sells?|selling|called|named|to|at)?\s*(qstr\d+x)", text)
     if m:
         ok, v = _value(m.group(1), ctx)
@@ -593,7 +608,7 @@ INC_RE = re.compile(
     r"cash-?out|card\s+payment|transaction)\s+(?:also\s+)?(?:included|counts|counted|itself)|"
     r"count\w*\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer|transaction)|"
     r"(?:as\s+well\s+as|plus|along\s+with|together\s+with|and\s+also)\s+(?:this|the\s+current)\s+one|"
-    r"\bthis\s+one\s+too\b|\bthis\s+one\s+included\b")
+    r"\bthis\s+one\s+(?:too|included|as\s+well)\b")
 
 
 def _agg(desc):
@@ -708,6 +723,12 @@ def parse_leaf(text, ctx):
         neg = bool(re.search(r"\bnot\s+aged\b|\bisn't\s+aged\b", text))
         return {"fact": "event.customer.age_band", "op": "neq" if neg else "eq",
                 "value": _map_enum(m.group(1), AGE_WORDS)}
+    m = re.search(r"\b(?:in\s+)?(?:the\s+)?"
+                  r"(18\s*(?:-|to)\s*25|26\s*(?:-|to)\s*35|36\s*(?:-|to)\s*45|46\s*(?:-|to)\s*59|"
+                  r"60\s*(?:\+|plus|ormore|or\s+older|and\s+(?:over|above|up)))\s+age\s+band\b", text)
+    if m and not re.search(r"\bisin\b|\bnotin\b", text):
+        return {"fact": "event.customer.age_band", "op": "eq",
+                "value": _map_enum(m.group(1), AGE_WORDS)}
 
     op, value, raw_word, desc = extract_op(text, ctx)
     desc = re.sub(r"\s+", " ", desc).strip()
@@ -732,10 +753,10 @@ SIMPLE = [
     ("event.customer.avg_monthly_out", r"average|monthly|usually\s+sends"),
     ("account.balance", r"balance|could\s+still\s+spend|available|can\s+still\s+spend|left\s+to\s+spend"),
     ("txn.hour", r"\bhour\b|o'clock|clock"),
-    ("event.customer.age_band", r"\bage\s+band\b|\bage\s+group\b|\baged?\b"),
-    ("event.customer.segment", r"\bsegment\b"),
     ("event.customer.account_age_days", r"account\s+(?:was\s+)?opened|account\s+is\s+(?:\w+\s+)?old|account\s+age|"
                                         r"opened\s+(?:\w+\s+){0,3}days|days?\s+old|age\s+of\s+the\s+account|since\s+the\s+account\s+was\s+opened"),
+    ("event.customer.age_band", r"\bage\s+band\b|\bage\s+group\b|\baged?\b"),
+    ("event.customer.segment", r"\bsegment\b"),
     ("event.customer.last_active_days", r"last\s+active|inactive|dormant|last\s+activity|last\s+used|since\s+(?:they|the\s+customer)\s+(?:was|were)\s+(?:last\s+)?active"),
     ("event.customer.home_geo", r"home|usual\s+(?:city|district|place|location)"),
     ("event.memo", r"\bmemo\b|\bnote\b|wrote|message|reference"),
@@ -743,17 +764,18 @@ SIMPLE = [
     ("event.merchant.category", r"merchant\s+(?:category|type|sells)|what\s+the\s+merchant\s+sells|kind\s+of\s+merchant|merchant'?s?\s+category|category\s+of\s+(?:the\s+)?merchant|sells"),
     ("event.merchant.country", r"merchant'?s?\s+country|country\s+of\s+the\s+merchant|merchant\s+(?:is\s+)?(?:based|located)|merchant\s+(?:is\s+)?in"),
     ("event.merchant.id", r"\bmerchant\b"),
-    ("event.biller_category", r"bill(?:er)?\s+category|kind\s+of\s+bill|type\s+of\s+bill|bill\s+(?:is\s+)?for|biller"),
+    ("event.biller_category", r"bill(?:er)?'?s?\s+category|category\s+of\s+the\s+bill|kind\s+of\s+bill|type\s+of\s+bill|bill\s+(?:is\s+)?for|biller"),
     ("event.entry_mode", r"entry\s+mode|how\s+the\s+card\s+was\s+used|\bonline\b|point\s+of\s+sale|\bpos\b|in\s+person|in\s+store"),
     ("event.card_id", r"\bcard\b"),
     ("event.counterparty.bank", r"\bbank\b"),
     ("event.counterparty.name", r"\bname\b|\bcalled\b"),
-    ("event.counterparty.account_id", r"payee"),
+    ("event.counterparty.account_id", r"payee|receiving\s+account|recipient'?s?\s+account|destination\s+account"),
     ("event.rail", r"\brail\b|\bnpsb\b|\bbeftn\b|\brtgs\b|\binternal\b|sent\s+(?:by|over|via|through|on|using)"),
     ("event.device_id", r"\bdevice\b|\bphone\b"),
     ("event.source_country", r"remittance\s+came|source\s+country|came\s+from"),
     ("event.source", r"salary|paid\s+the\s+salary|employer"),
-    ("event.geo", r"\bwhere\b|\bplace\b|\blocation\b|\bcity\b|\bdistrict\b|\bmade\s+(?:in|from)\b|\bgeo\b|\bfrom\b"),
+    ("event.geo", r"\bwhere\b|\bplace\b|\blocation\b|\bcity\b|\bdistrict\b|\bmade\s+(?:in|from)\b|\bgeo\b|"
+                  r"\b(?:happened|occurred)\s+(?:in|at|from)\b|\bcarried\s+out\s+in\b|\bfrom\b"),
     ("event.customer.id", r"\bcustomer\b.*\b(?:id|identifier)\b|customer\s+is"),
     ("event.account_id", r"\baccount\b"),
     ("event.amount", r"\bamount\b|\btaka\b|\bsum\b|\bvalue\b|\bsends?\b|\bpays?\b|\bcosts?\b|\bworth\b|\bsize\b"),

@@ -108,7 +108,7 @@ def run_rules(ruleset, default, ev, t, session, history):
     decision = max((r["decision"] for r in matched), key=lambda d: SEVERITY[d])
     reasons = []
     for r in matched:
-        if r["reason"] not in reasons:
+        if r["decision"] == decision and r["reason"] not in reasons:
             reasons.append(r["reason"])
     if len(reasons) > 1 and "NONE" in reasons:
         reasons.remove("NONE")
