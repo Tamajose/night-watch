@@ -33,7 +33,7 @@ def seq_conflicts(session, ev):
     return False
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])  # uptime monitors use HEAD
 async def health():
     return {"status": "ok"}
 

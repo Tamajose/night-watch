@@ -853,7 +853,11 @@ def compile_ruleset(rs):
         enabled = [r for r in rs["rules"] if r.get("enabled") is True]
         enabled.sort(key=lambda r: (r["priority"], r["id"]))
         for r in enabled:
-            c = compile_text(r["text"])
+            try:
+                c = compile_text(r["text"])
+            except Exception as exc:
+                print("rule skipped:", r.get("id"), repr(exc))
+                continue
             c["id"] = r["id"]
             rules.append(c)
     except CompileError:
