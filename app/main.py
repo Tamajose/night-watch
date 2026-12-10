@@ -18,6 +18,21 @@ def err(status, code):
     return JSONResponse(status_code=status, content={"error": code})
 
 
+def seq_conflicts(session, ev):
+    """A re-delivery of a known seq with a different payload is a conflict.
+
+    Checked before field validation so that changing a field on an
+    already-seen event is a payload mismatch, not a validation error.
+    """
+    seq = ev["seq"]
+    sig = payload_sig(ev)
+    if seq in session.responses:
+        return session.sigs.get(seq) != sig
+    if seq in session.pending:
+        return session.pending[seq][1] != sig
+    return False
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -37,6 +52,8 @@ async def decide(request: Request):
         etype = validate_envelope(ev)
         sid = ev["session_id"]
         session = SESSIONS.get(sid)
+        if session is not None and seq_conflicts(session, ev):
+            return err(409, "PAYLOAD_MISMATCH")
         if etype == "SESSION_START":
             validate_session_start(ev)
             if session is None:
